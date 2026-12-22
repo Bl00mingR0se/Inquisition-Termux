@@ -1,0 +1,221 @@
+/* Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
+ * Minimal InputConnection IME bridge + Canvas grid painter over AF_UNIX LocalSocket.
+ * Wire protocol:
+ *   Java -> .inq: KEYS <len> <utf8_bytes>\n
+ *   Java -> .inq: RESIZE <rows> <cols>\n
+ *   .inq -> Java: GRID <rows> <cols> <text_payload>\n
+ */
+package org.inquisition.term;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+public final class InqTermView extends View {
+    private final String socketName;
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final AtomicBoolean running = new AtomicBoolean(false);
+
+    private LocalSocket socket;
+    private OutputStream out;
+    private String[] frameLines = new String[]{"InqTerm IME bridge waiting for p_roar_ipc..."};
+    private int lastRows = 24;
+    private int lastCols = 80;
+    private float cellW = 18f;
+    private float cellH = 34f;
+
+    public InqTermView(Context context, String socketName) {
+        super(context);
+        this.socketName = socketName;
+        setFocusable(true);
+        setFocusableInTouchMode(true);
+        paint.setTypeface(Typeface.MONOSPACE);
+        paint.setTextSize(28f);
+        paint.setColor(Color.WHITE);
+        cellW = Math.max(10f, paint.measureText("M"));
+        Paint.FontMetrics fm = paint.getFontMetrics();
+        cellH = Math.max(20f, fm.descent - fm.ascent + 6f);
+    }
+
+    public void connectAsync() {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
+        new Thread(() -> {
+            try {
+                socket = new LocalSocket();
+                socket.connect(new LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT));
+                out = socket.getOutputStream();
+                sendResize(lastRows, lastCols);
+
+                BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
+                );
+                String line;
+                while (running.get() && (line = reader.readLine()) != null) {
+                    if (line.startsWith("GRID ")) {
+                        final String payload = line.substring(5);
+                        post(() -> {
+                            frameLines = payload.split("\r", -1);
+                            invalidate();
+                        });
+                    }
+                }
+            } catch (IOException ignored) {
+                post(() -> {
+                    frameLines = new String[]{"InqTerm bridge disconnected (start p_roar_ipc)."};
+                    invalidate();
+                });
+            }
+        }, "inq-ime-bridge").start();
+    }
+
+    public void closeBridge() {
+        running.set(false);
+        try {
+            if (socket != null) {
+                socket.close();
+            }
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void sendKeys(byte[] utf8) {
+        if (out == null || utf8 == null || utf8.length == 0) {
+            return;
+        }
+        final byte[] header = ("KEYS " + utf8.length + " ").getBytes(StandardCharsets.UTF_8);
+        new Thread(() -> {
+            try {
+                synchronized (this) {
+                    out.write(header);
+                    out.write(utf8);
+                    out.write('\n');
+                    out.flush();
+                }
+            } catch (IOException ignored) {
+            }
+        }, "inq-ime-tx").start();
+    }
+
+    private void sendResize(int rows, int cols) {
+        if (out == null) {
+            return;
+        }
+        final byte[] msg = ("RESIZE " + rows + " " + cols + "\n").getBytes(StandardCharsets.UTF_8);
+        new Thread(() -> {
+            try {
+                synchronized (this) {
+                    out.write(msg);
+                    out.flush();
+                }
+            } catch (IOException ignored) {
+            }
+        }, "inq-ime-sz").start();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        int cols = Math.max(1, (int) (w / cellW));
+        int rows = Math.max(1, (int) (h / cellH));
+        if (rows != lastRows || cols != lastCols) {
+            lastRows = rows;
+            lastCols = cols;
+            sendResize(rows, cols);
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        canvas.drawColor(Color.BLACK);
+        float y = cellH;
+        for (String rowText : frameLines) {
+            canvas.drawText(rowText, 4f, y, paint);
+            y += cellH;
+            if (y > getHeight() + cellH) {
+                break;
+            }
+        }
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_UP) {
+            requestFocus();
+            InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean onCheckIsTextEditor() {
+        return true;
+    }
+
+    @Override
+    public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+        outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT | EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_ACTION_NONE;
+        return new BaseInputConnection(this, false) {
+            @Override
+            public boolean commitText(CharSequence text, int newCursorPosition) {
+                if (text != null && text.length() > 0) {
+                    sendKeys(text.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                return true;
+            }
+
+            @Override
+            public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+                for (int i = 0; i < beforeLength; i++) {
+                    sendKeys(new byte[]{0x7f});
+                }
+                return true;
+            }
+
+            @Override
+            public boolean sendKeyEvent(KeyEvent event) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    int code = event.getKeyCode();
+                    if (code == KeyEvent.KEYCODE_ENTER) {
+                        sendKeys(new byte[]{0x0d});
+                        return true;
+                    }
+                    if (code == KeyEvent.KEYCODE_DEL) {
+                        sendKeys(new byte[]{0x7f});
+                        return true;
+                    }
+                    int ch = event.getUnicodeChar();
+                    if (ch != 0) {
+                        sendKeys(new String(Character.toChars(ch)).getBytes(StandardCharsets.UTF_8));
+                        return true;
+                    }
+                }
+                return super.sendKeyEvent(event);
+            }
+        };
+    }
+}
