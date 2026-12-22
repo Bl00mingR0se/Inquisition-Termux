@@ -1,0 +1,92 @@
+name: Build Inquisition-Termux APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Inquisition-Termux
+        uses: actions/checkout@v6
+        with:
+          path: app
+
+      - name: Checkout Inquisition compiler
+        uses: actions/checkout@v6
+        with:
+          repository: Bl00mingR0se/Inquisition-language
+          path: compiler
+
+      - name: Build Inquisition compiler (Rust std-only)
+        run: cargo build --release --manifest-path compiler/Cargo.toml
+
+      - name: Smoke-test engine/*.inq (x86_64) and emit ARM64 binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          INQ="$PWD/compiler/target/release/inquisition"
+          mkdir -p out/lib/arm64-v8a
+          for mod in             p_roar_ipc             p_roar_term_pty             p_roar_term_vt             p_roar_env_prefix             p_roar_init_min
+          do
+            echo "=== Testing engine/${mod}.inq ==="
+            "$INQ" --emit-elf "app/engine/${mod}.inq" "/tmp/${mod}_x64"
+            "/tmp/${mod}_x64"
+            "$INQ" --emit-arm64 "app/engine/${mod}.inq" "out/lib/arm64-v8a/lib${mod}.so"
+            test -s "out/lib/arm64-v8a/lib${mod}.so"
+          done
+          cp "out/lib/arm64-v8a/libp_roar_ipc.so" "out/lib/arm64-v8a/libinqterm.so"
+
+      - name: Locate Android SDK build-tools & android.jar
+        id: sdk
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BT_DIR="$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
+          PLAT_JAR="$(ls "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)"
+          echo "bt=$BT_DIR" >> "$GITHUB_OUTPUT"
+          echo "jar=$PLAT_JAR" >> "$GITHUB_OUTPUT"
+          echo "Using build-tools: $BT_DIR"
+          echo "Using android.jar: $PLAT_JAR"
+
+      - name: Package & sign debug APK (raw SDK, zero Gradle)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BT="${{ steps.sdk.outputs.bt }}"
+          JAR="${{ steps.sdk.outputs.jar }}"
+          mkdir -p out/classes out/dex out/pkg/lib/arm64-v8a
+
+          "$BT/aapt2" link             -I "$JAR"             --manifest app/android_ime_bridge/AndroidManifest.xml             -o out/unsigned.apk
+
+          javac -source 8 -target 8 -bootclasspath "$JAR"             -d out/classes             app/android_ime_bridge/src/org/inquisition/term/*.java
+
+          "$BT/d8" --lib "$JAR" --output out/dex             out/classes/org/inquisition/term/*.class
+
+          cp out/dex/classes.dex out/pkg/classes.dex
+          cp out/lib/arm64-v8a/libinqterm.so out/pkg/lib/arm64-v8a/libinqterm.so
+
+          (cd out/pkg && zip -r ../unsigned.apk classes.dex lib/)
+
+          "$BT/zipalign" -f 4 out/unsigned.apk out/aligned.apk
+
+          keytool -genkeypair -v             -keystore out/debug.keystore             -storepass android -keypass android             -alias inqdebug -keyalg RSA -keysize 2048 -validity 3650             -dname "CN=Inquisition-Termux,O=Bl00mingR0se,C=US"
+
+          "$BT/apksigner" sign             --ks out/debug.keystore             --ks-pass pass:android             --key-pass pass:android             --out out/Inquisition-Termux-debug.apk             out/aligned.apk
+
+          "$BT/apksigner" verify out/Inquisition-Termux-debug.apk
+          ls -lh out/Inquisition-Termux-debug.apk
+
+      - name: Upload signed debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Inquisition-Termux-debug-apk
+          path: out/Inquisition-Termux-debug.apk
