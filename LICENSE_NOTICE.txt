@@ -1,0 +1,5 @@
+Apache License, Version 2.0 (Summary Notice)
+Copyright (c) 2026 Bl00mingR0se
+
+Clean-room Termux-compatible terminal engine written in pure Inquisition (.inq).
+The minimal Android APK UI shim lives strictly under android_ime_bridge/.
