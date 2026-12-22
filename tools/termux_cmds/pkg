@@ -1,0 +1,32 @@
+#!/system/bin/sh
+# GPL-3.0 - Lightweight Termux pkg wrapper for Inquisition-Termux
+PREFIX_DIR="${PREFIX:-/data/data/org.inquisition.term/files/usr}"
+CMD="${1:-help}"
+if [ -x "$PREFIX_DIR/bin/apt" ]; then
+  case "$CMD" in
+    update) exec "$PREFIX_DIR/bin/apt" update ;;
+    upgrade) exec "$PREFIX_DIR/bin/apt" full-upgrade ;;
+    install|remove|uninstall|search|show|list-installed)
+      shift || true
+      exec "$PREFIX_DIR/bin/apt" "$CMD" "$@"
+      ;;
+  esac
+fi
+
+case "$CMD" in
+  help|-h|--help)
+    echo "pkg (Inquisition-Termux GPL-3.0 wrapper)"
+    echo "Usage: pkg <update|upgrade|install|remove|search|show|status>"
+    echo "Note: apt is not yet bootstrapped into $PREFIX_DIR/bin."
+    echo "      Built-in tools are available via libinqbox.so and tools/termux_cmds/."
+    ;;
+  status|info)
+    echo "PREFIX=$PREFIX_DIR"
+    echo "apt: not installed yet"
+    echo "inqbox: ${INQBOX:-not set}"
+    ;;
+  *)
+    echo "pkg: '$CMD' requires apt in $PREFIX_DIR/bin/apt (not installed yet)." >&2
+    exit 1
+    ;;
+esac
