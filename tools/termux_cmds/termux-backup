@@ -1,0 +1,12 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+if [ $# -lt 1 ]; then
+  echo "Usage: termux-backup <output-file.tar.gz>" >&2
+  exit 1
+fi
+HOME_DIR="${HOME:-/data/data/org.inquisition.term/files/home}"
+OUT="$1"
+PARENT="$(dirname "$HOME_DIR")"
+BASE="$(basename "$HOME_DIR")"
+tar -czf "$OUT" -C "$PARENT" "$BASE"
+echo "Backed up $HOME_DIR -> $OUT"
