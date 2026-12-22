@@ -46,6 +46,10 @@ jobs:
           echo "=== Emitting live ARM64 AF_UNIX server libinqterm.so ==="
           "$INQ" --emit-arm64 "engine/p_roar_term_server.inq" "out/lib/arm64-v8a/libinqterm.so"
           test -s "out/lib/arm64-v8a/libinqterm.so"
+          echo "=== Emitting ARM64 multi-call CLI libinqbox.so ==="
+          "$INQ" --emit-arm64 "tools/inqbox.inq" "out/lib/arm64-v8a/libinqbox.so"
+          test -s "out/lib/arm64-v8a/libinqbox.so"
+    
 
       - name: Locate Android SDK build-tools & android.jar
         id: sdk
@@ -80,6 +84,8 @@ jobs:
 
           cp out/dex/classes.dex out/pkg/classes.dex
           cp out/lib/arm64-v8a/libinqterm.so out/pkg/lib/arm64-v8a/libinqterm.so
+          cp out/lib/arm64-v8a/libinqbox.so out/pkg/lib/arm64-v8a/libinqbox.so
+
 
           (cd out/pkg && zip -r ../unsigned.apk classes.dex lib/)
 
