@@ -1,0 +1,10 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+if [ $# -lt 1 ] || [ ! -f "$1" ]; then
+  echo "Usage: termux-restore <backup-file.tar.gz>" >&2
+  exit 1
+fi
+HOME_DIR="${HOME:-/data/data/org.inquisition.term/files/home}"
+PARENT="$(dirname "$HOME_DIR")"
+tar -xzf "$1" -C "$PARENT"
+echo "Restored $1 -> $HOME_DIR"
