@@ -1,0 +1,23 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
+  echo "Usage: termux-open <file-or-url>" >&2
+  exit 1
+fi
+TARGET="$1"
+case "$TARGET" in
+  http://*|https://*|mailto:*|tel:*|geo:*|content://*|file://*)
+    exec /system/bin/am start --user 0 -a android.intent.action.VIEW -d "$TARGET" >/dev/null
+    ;;
+  /*)
+    ABS="$TARGET"
+    ;;
+  *)
+    ABS="$(pwd)/$TARGET"
+    ;;
+esac
+if [ ! -e "$ABS" ]; then
+  echo "termux-open: file not found: $ABS" >&2
+  exit 1
+fi
+exec /system/bin/am start --user 0 -a android.intent.action.VIEW -d "file://$ABS" >/dev/null
