@@ -1,0 +1,8 @@
+manifest = inquisition-termux-1
+journal = target/inq_termux.inq_state
+budget_secs = 120
+
+[stage.check_engine]
+cmd = mkdir -p target/out && ls -1 engine/*.inq > target/out/modules.txt
+out_src = target/out/modules.txt
+out_dst = target/modules.txt
