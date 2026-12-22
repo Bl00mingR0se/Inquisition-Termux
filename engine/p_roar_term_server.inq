@@ -98,6 +98,7 @@ fun write_grid_prefix(buf):
    return 5
 
 # Allocate 64 KiB flat arena via aarch64 mmap (syscall 222)
+say("step:mmap")
 arena = syscall(222, 0, 65536, 3, 34, 0 - 1, 0)
 if arena < 0:
    return 1
@@ -108,12 +109,14 @@ wbuf = arena + 4352
 addrlen = build_abstract_addr(addr)
 
 # aarch64 socket(AF_UNIX=1, SOCK_STREAM=1, 0) -> 198
+say("step:socket")
 sfd = syscall(198, 1, 1, 0)
 if sfd < 0:
    syscall(215, arena, 65536)
    return 2
 
 # aarch64 bind(sfd, addr, addrlen) -> 200
+say("step:bind")
 rc = syscall(200, sfd, addr, addrlen)
 if rc < 0:
    syscall(57, sfd)
@@ -121,6 +124,7 @@ if rc < 0:
    return 3
 
 # aarch64 listen(sfd, 4) -> 201
+say("step:listen")
 rc = syscall(201, sfd, 4)
 if rc < 0:
    syscall(57, sfd)
@@ -131,6 +135,7 @@ if rc < 0:
 running = 1
 cyc running == 1:
    # aarch64 accept4(sfd, 0, 0, 0) -> 242 (Android seccomp blocks accept=202 with SIGSYS)
+   say("step:accept4")
    cfd = syscall(242, sfd, 0, 0, 0)
    if cfd >= 0:
       blen = write_banner(wbuf)
