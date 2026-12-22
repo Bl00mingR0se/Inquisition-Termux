@@ -1,0 +1,91 @@
+# Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
+# Inquisition-language / P-Roar (clean-room, flat-RAM, pure .inq)
+# p_roar_term_pty.inq - Clean-room PTY constants & spawner helpers
+# Targets Linux x86_64 (e_machine=62) and ARM64/aarch64 (e_machine=183).
+
+fun pty_arch_x86_64():
+   return 62
+
+fun pty_arch_aarch64():
+   return 183
+
+fun pty_o_rdwr():
+   return 2
+
+fun pty_o_noctty():
+   return 256
+
+fun pty_o_nonblock():
+   return 2048
+
+fun pty_tiocswinsz():
+   return 21524
+
+fun pty_tiocsctty():
+   return 21518
+
+fun pty_tiocsptlck():
+   return 1074025521
+
+fun pty_tiocgptn():
+   return 2147767344
+
+fun pty_sys_read(arch):
+   if arch == pty_arch_aarch64():
+      return 63
+   return 0
+
+fun pty_sys_write(arch):
+   if arch == pty_arch_aarch64():
+      return 64
+   return 1
+
+fun pty_sys_close(arch):
+   if arch == pty_arch_aarch64():
+      return 57
+   return 3
+
+fun pty_sys_ioctl(arch):
+   if arch == pty_arch_aarch64():
+      return 29
+   return 16
+
+fun pty_sys_clone(arch):
+   if arch == pty_arch_aarch64():
+      return 220
+   return 56
+
+fun pty_sys_execve(arch):
+   if arch == pty_arch_aarch64():
+      return 221
+   return 59
+
+fun pty_sys_setsid(arch):
+   if arch == pty_arch_aarch64():
+      return 157
+   return 112
+
+fun pty_open_flags():
+   return pty_o_rdwr() + pty_o_noctty() + pty_o_nonblock()
+
+fun pty_pack_winsize(rows, cols):
+   r = rows
+   c = cols
+   if r < 1:
+      r = 24
+   if c < 1:
+      c = 80
+   return r * 65536 + c
+
+ws = pty_pack_winsize(24, 80)
+if ws != 1572944:
+   say("p_roar_term_pty FAIL: winsize")
+   return 1
+if pty_sys_ioctl(pty_arch_aarch64()) != 29:
+   say("p_roar_term_pty FAIL: aarch64 ioctl")
+   return 2
+if pty_sys_ioctl(pty_arch_x86_64()) != 16:
+   say("p_roar_term_pty FAIL: x64 ioctl")
+   return 3
+say("p_roar_term_pty OK")
+return 0
