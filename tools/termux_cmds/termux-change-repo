@@ -1,0 +1,19 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+PREFIX_DIR="${PREFIX:-/data/data/org.inquisition.term/files/usr}"
+SRC_LIST="$PREFIX_DIR/etc/apt/sources.list"
+mkdir -p "$(dirname "$SRC_LIST")"
+REPO="${1:-main}"
+case "$REPO" in
+  main|default)
+    URL="https://packages.termux.dev/apt/termux-main"
+    ;;
+  grimlock|cf)
+    URL="https://packages-cf.termux.dev/apt/termux-main"
+    ;;
+  *)
+    URL="$REPO"
+    ;;
+esac
+echo "deb $URL stable main" > "$SRC_LIST"
+echo "Updated $SRC_LIST -> $URL"
