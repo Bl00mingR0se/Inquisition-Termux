@@ -16,30 +16,26 @@ jobs:
     steps:
       - name: Checkout Inquisition-Termux
         uses: actions/checkout@v6
-        with:
-          path: app
 
-      - name: Checkout Inquisition compiler
-        uses: actions/checkout@v6
+      - name: Run Inquisition Manifest Runner (latest release)
+        uses: Bl00mingR0se/Inquisition-language@main
         with:
-          repository: Bl00mingR0se/Inquisition-language
-          path: compiler
-
-      - name: Build Inquisition compiler (Rust std-only)
-        run: cargo build --release --manifest-path compiler/Cargo.toml
+          manifest: build.manifest
+          version: latest
 
       - name: Smoke-test engine/*.inq (x86_64) and emit ARM64 binaries
         shell: bash
         run: |
           set -euo pipefail
-          INQ="$PWD/compiler/target/release/inquisition"
+          INQ="${RUNNER_TEMP}/inquisition"
+          chmod +x "$INQ"
           mkdir -p out/lib/arm64-v8a
           for mod in             p_roar_ipc             p_roar_term_pty             p_roar_term_vt             p_roar_env_prefix             p_roar_init_min
           do
             echo "=== Testing engine/${mod}.inq ==="
-            "$INQ" --emit-elf "app/engine/${mod}.inq" "/tmp/${mod}_x64"
+            "$INQ" --emit-elf "engine/${mod}.inq" "/tmp/${mod}_x64"
             "/tmp/${mod}_x64"
-            "$INQ" --emit-arm64 "app/engine/${mod}.inq" "out/lib/arm64-v8a/lib${mod}.so"
+            "$INQ" --emit-arm64 "engine/${mod}.inq" "out/lib/arm64-v8a/lib${mod}.so"
             test -s "out/lib/arm64-v8a/lib${mod}.so"
           done
           cp "out/lib/arm64-v8a/libp_roar_ipc.so" "out/lib/arm64-v8a/libinqterm.so"
@@ -54,8 +50,6 @@ jobs:
           PLAT_JAR="$(ls "$SDK_ROOT"/platforms/android-*/android.jar | sort -V | tail -n 1)"
           echo "bt=$BT_DIR" >> "$GITHUB_OUTPUT"
           echo "jar=$PLAT_JAR" >> "$GITHUB_OUTPUT"
-          echo "Using build-tools: $BT_DIR"
-          echo "Using android.jar: $PLAT_JAR"
 
       - name: Package & sign debug APK (raw SDK, zero Gradle)
         shell: bash
@@ -65,9 +59,9 @@ jobs:
           JAR="${{ steps.sdk.outputs.jar }}"
           mkdir -p out/classes out/dex out/pkg/lib/arm64-v8a
 
-          "$BT/aapt2" link             -I "$JAR"             --manifest app/android_ime_bridge/AndroidManifest.xml             -o out/unsigned.apk
+          "$BT/aapt2" link             -I "$JAR"             --manifest android_ime_bridge/AndroidManifest.xml             -o out/unsigned.apk
 
-          javac -source 8 -target 8 -bootclasspath "$JAR"             -d out/classes             app/android_ime_bridge/src/org/inquisition/term/*.java
+          javac -source 8 -target 8 -bootclasspath "$JAR"             -d out/classes             android_ime_bridge/src/org/inquisition/term/*.java
 
           "$BT/d8" --lib "$JAR" --output out/dex             out/classes/org/inquisition/term/*.class
 
