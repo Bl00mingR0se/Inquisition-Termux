@@ -1,0 +1,5 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+HOME_DIR="${HOME:-/data/data/org.inquisition.term/files/home}"
+rm -f "$HOME_DIR/.inqterm/wakelock"
+echo "Wake-lock flag cleared."
