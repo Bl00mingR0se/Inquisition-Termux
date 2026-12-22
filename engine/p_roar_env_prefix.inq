@@ -1,0 +1,47 @@
+# Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
+# Inquisition-language / P-Roar (clean-room, flat-RAM, pure .inq)
+# p_roar_env_prefix.inq - Termux $PREFIX / $HOME layout & env bounds
+
+fun env_max_path():
+   return 4096
+
+fun env_max_vars():
+   return 128
+
+fun env_kind_prefix():
+   return 1
+
+fun env_kind_home():
+   return 2
+
+fun env_kind_tmp():
+   return 3
+
+fun env_kind_path():
+   return 4
+
+fun env_kind_ld_lib():
+   return 5
+
+fun env_kind_shell():
+   return 6
+
+fun env_kind_term():
+   return 7
+
+fun env_validate_len(path_len):
+   if path_len < 1 or path_len >= env_max_path():
+      return 0
+   return 1
+
+if env_validate_len(48) != 1:
+   say("p_roar_env_prefix FAIL: valid len")
+   return 1
+if env_validate_len(0) != 0:
+   say("p_roar_env_prefix FAIL: zero len")
+   return 2
+if env_validate_len(4096) != 0:
+   say("p_roar_env_prefix FAIL: max len")
+   return 3
+say("p_roar_env_prefix OK")
+return 0
