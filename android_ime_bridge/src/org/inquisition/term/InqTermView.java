@@ -1,6 +1,7 @@
 /* Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
  * Minimal InputConnection IME bridge + multi-line Canvas terminal renderer.
- * Decodes \x1e record-separator back to newlines for multi-line GRID frames.
+ * v2 fixes: visual backspace (\b), ANSI CSI strip, soft line wrapping, and
+ * TYPE_TEXT_VARIATION_VISIBLE_PASSWORD to stop Gboard from mangling shell commands.
  * Zero lambdas so bare javac -bootclasspath android.jar compiles cleanly.
  */
 package org.inquisition.term;
@@ -25,6 +26,8 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class InqTermView extends View {
@@ -41,6 +44,8 @@ public final class InqTermView extends View {
     private int lastCols = 40;
     private float cellW = 18f;
     private float cellH = 34f;
+    private boolean inEsc = false;
+    private boolean inCsi = false;
 
     public InqTermView(Context context, String socketName) {
         super(context);
@@ -66,24 +71,82 @@ public final class InqTermView extends View {
         });
     }
 
+    private void rebuildLines() {
+        String all = scrollBuf.toString();
+        int wrapCols = Math.max(10, lastCols - 1);
+        List<String> wrapped = new ArrayList<String>();
+        int start = 0;
+        int len = all.length();
+        for (int i = 0; i <= len; i++) {
+            boolean atEnd = (i == len);
+            boolean atNl = (!atEnd && all.charAt(i) == '\n');
+            if (atNl || atEnd) {
+                String seg = all.substring(start, i);
+                if (seg.length() == 0) {
+                    wrapped.add("");
+                } else {
+                    int pos = 0;
+                    while (pos < seg.length()) {
+                        int end = Math.min(pos + wrapCols, seg.length());
+                        wrapped.add(seg.substring(pos, end));
+                        pos = end;
+                    }
+                }
+                start = i + 1;
+            }
+        }
+        int visible = Math.max(1, lastRows - 2);
+        int from = Math.max(0, wrapped.size() - visible);
+        int count = wrapped.size() - from;
+        String[] tail = new String[count];
+        for (int i = 0; i < count; i++) {
+            tail[i] = wrapped.get(from + i);
+        }
+        frameLines = tail;
+    }
+
     private void appendChunk(String chunk) {
         // Record separator 0x1e represents newline inside a single GRID line
         String decoded = chunk.replace('\u001e', '\n');
-        scrollBuf.append(decoded);
+        int len = decoded.length();
+        for (int i = 0; i < len; i++) {
+            char c = decoded.charAt(i);
+            if (inCsi) {
+                if (c >= 0x40 && c <= 0x7e) {
+                    inCsi = false;
+                }
+                continue;
+            }
+            if (inEsc) {
+                inEsc = false;
+                if (c == '[') {
+                    inCsi = true;
+                }
+                continue;
+            }
+            if (c == 0x1b) {
+                inEsc = true;
+                continue;
+            }
+            if (c == '\b' || c == 0x7f) {
+                int curLen = scrollBuf.length();
+                if (curLen > 0 && scrollBuf.charAt(curLen - 1) != '\n') {
+                    scrollBuf.deleteCharAt(curLen - 1);
+                }
+                continue;
+            }
+            if (c == '\r') {
+                continue;
+            }
+            if (c == '\n' || c >= 0x20 || c == '\t') {
+                scrollBuf.append(c);
+            }
+        }
         int maxChars = 6000;
         if (scrollBuf.length() > maxChars) {
             scrollBuf.delete(0, scrollBuf.length() - maxChars);
         }
-        String all = scrollBuf.toString();
-        String[] split = all.split("\n", -1);
-        int visible = Math.max(1, lastRows - 2);
-        if (split.length > visible) {
-            String[] tail = new String[visible];
-            System.arraycopy(split, split.length - visible, tail, 0, visible);
-            frameLines = tail;
-        } else {
-            frameLines = split;
-        }
+        rebuildLines();
         invalidate();
     }
 
@@ -232,6 +295,7 @@ public final class InqTermView extends View {
         if (rows != lastRows || cols != lastCols) {
             lastRows = rows;
             lastCols = cols;
+            rebuildLines();
             sendResize(rows, cols);
         }
     }
@@ -269,7 +333,10 @@ public final class InqTermView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-        outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT | EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        // VISIBLE_PASSWORD + NO_SUGGESTIONS disables Gboard autocorrect/prediction mangling
+        outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT
+            | EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            | EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_ACTION_NONE;
         return new BaseInputConnection(this, false) {
             @Override
@@ -282,7 +349,8 @@ public final class InqTermView extends View {
 
             @Override
             public boolean deleteSurroundingText(int beforeLength, int afterLength) {
-                for (int i = 0; i < beforeLength; i++) {
+                int count = Math.max(1, beforeLength);
+                for (int i = 0; i < count; i++) {
                     sendKeys(new byte[]{0x7f});
                 }
                 return true;
