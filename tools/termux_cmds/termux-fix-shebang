@@ -1,0 +1,49 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+if [ $# -lt 1 ]; then
+  echo "Usage: termux-fix-shebang <file> [file...]" >&2
+  exit 1
+fi
+PREFIX_DIR="${PREFIX:-/data/data/org.inquisition.term/files/usr}"
+for f in "$@"; do
+  if [ ! -f "$f" ]; then
+    echo "termux-fix-shebang: not a file: $f" >&2
+    continue
+  fi
+  first="$(sed -n '1p' "$f")"
+  case "$first" in
+    "#!/"*)
+      body="${first#\#!}"
+      # Extract interpreter basename and args
+      prog="${body%% *}"
+      rest=""
+      if [ "$prog" != "$body" ]; then
+        rest=" ${body#* }"
+      fi
+      name="$(basename "$prog")"
+      if [ "$name" = "env" ] && [ -n "$rest" ]; then
+        trimmed="${rest# }"
+        env_cmd="${trimmed%% *}"
+        env_rest=""
+        if [ "$env_cmd" != "$trimmed" ]; then
+          env_rest=" ${trimmed#* }"
+        fi
+        name="$env_cmd"
+        rest="$env_rest"
+      fi
+      if [ -x "$PREFIX_DIR/bin/$name" ]; then
+        new_interp="$PREFIX_DIR/bin/$name"
+      elif [ "$name" = "sh" ] && [ -x "/system/bin/sh" ]; then
+        new_interp="/system/bin/sh"
+      else
+        new_interp="$PREFIX_DIR/bin/$name"
+      fi
+      tmp="${f}.inqtmp.$$"
+      printf '#!%s%s\n' "$new_interp" "$rest" > "$tmp"
+      sed '1d' "$f" >> "$tmp"
+      chmod --reference="$f" "$tmp" 2>/dev/null || chmod 755 "$tmp"
+      mv "$tmp" "$f"
+      echo "Updated shebang: $f -> #!$new_interp$rest"
+      ;;
+  esac
+done
