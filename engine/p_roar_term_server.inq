@@ -1,161 +1,275 @@
 # Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
-# p_roar_term_server.inq - Live ARM64 (aarch64) AF_UNIX abstract socket server
-# Connects directly to android_ime_bridge InqTermView over LocalSocket.
-# Flat 64 KiB mmap arena | Zero libc | Zero heap | Zero GC.
+# p_roar_term_server.inq - Live ARM64 (aarch64) AF_UNIX + PTY /system/bin/sh server
+# Flat 64 KiB mmap arena | Zero libc | Zero heap | Zero GC | Android seccomp safe
 #
-# Abstract socket name: "\0org.inquisition.term.inqterm" (29 bytes incl. NUL)
 # Arena layout (65536 bytes):
-#       0 ..   256 : struct sockaddr_un (sun_family=1, leading 0, name)
+#       0 ..   128 : struct sockaddr_un (abstract @org.inquisition.term.inqterm)
+#     128 ..   160 : path scratch ("/dev/ptmx", "/dev/pts/N", "/system/bin/sh")
+#     160 ..   192 : argv array for execve ([path, 0])
+#     192 ..   208 : timespec for nanosleep (0s, 5ms)
+#     208 ..   224 : int pts_num / winsize scratch
 #     256 ..  4352 : read buffer (4096 bytes)
 #    4352 ..  8448 : write buffer (4096 bytes)
+#    8448 .. 12544 : command decode buffer (4096 bytes)
 
-fun write_name_byte(addr, idx, ch):
+fun wb(addr, idx, ch):
    store8(addr + idx, ch)
    return idx + 1
 
 fun build_abstract_addr(addr):
-   # sun_family = AF_UNIX (1) little-endian
    store8(addr, 1)
    store8(addr + 1, 0)
-   # Abstract namespace leading NUL byte
    store8(addr + 2, 0)
-   # "org.inquisition.term.inqterm" (28 bytes)
    i = 3
-   i = write_name_byte(addr, i, 111)
-   i = write_name_byte(addr, i, 114)
-   i = write_name_byte(addr, i, 103)
-   i = write_name_byte(addr, i, 46)
-   i = write_name_byte(addr, i, 105)
-   i = write_name_byte(addr, i, 110)
-   i = write_name_byte(addr, i, 113)
-   i = write_name_byte(addr, i, 117)
-   i = write_name_byte(addr, i, 105)
-   i = write_name_byte(addr, i, 115)
-   i = write_name_byte(addr, i, 105)
-   i = write_name_byte(addr, i, 116)
-   i = write_name_byte(addr, i, 105)
-   i = write_name_byte(addr, i, 111)
-   i = write_name_byte(addr, i, 110)
-   i = write_name_byte(addr, i, 46)
-   i = write_name_byte(addr, i, 116)
-   i = write_name_byte(addr, i, 101)
-   i = write_name_byte(addr, i, 114)
-   i = write_name_byte(addr, i, 109)
-   i = write_name_byte(addr, i, 46)
-   i = write_name_byte(addr, i, 105)
-   i = write_name_byte(addr, i, 110)
-   i = write_name_byte(addr, i, 113)
-   i = write_name_byte(addr, i, 116)
-   i = write_name_byte(addr, i, 101)
-   i = write_name_byte(addr, i, 114)
-   i = write_name_byte(addr, i, 109)
+   i = wb(addr, i, 111)
+   i = wb(addr, i, 114)
+   i = wb(addr, i, 103)
+   i = wb(addr, i, 46)
+   i = wb(addr, i, 105)
+   i = wb(addr, i, 110)
+   i = wb(addr, i, 113)
+   i = wb(addr, i, 117)
+   i = wb(addr, i, 105)
+   i = wb(addr, i, 115)
+   i = wb(addr, i, 105)
+   i = wb(addr, i, 116)
+   i = wb(addr, i, 105)
+   i = wb(addr, i, 111)
+   i = wb(addr, i, 110)
+   i = wb(addr, i, 46)
+   i = wb(addr, i, 116)
+   i = wb(addr, i, 101)
+   i = wb(addr, i, 114)
+   i = wb(addr, i, 109)
+   i = wb(addr, i, 46)
+   i = wb(addr, i, 105)
+   i = wb(addr, i, 110)
+   i = wb(addr, i, 113)
+   i = wb(addr, i, 116)
+   i = wb(addr, i, 101)
+   i = wb(addr, i, 114)
+   i = wb(addr, i, 109)
    return i
 
-fun write_banner(buf):
-   # "GRID Inquisition-Termux ARM64 engine connected\n"
+fun write_ptmx(p):
    i = 0
-   i = write_name_byte(buf, i, 71)
-   i = write_name_byte(buf, i, 82)
-   i = write_name_byte(buf, i, 73)
-   i = write_name_byte(buf, i, 68)
-   i = write_name_byte(buf, i, 32)
-   i = write_name_byte(buf, i, 73)
-   i = write_name_byte(buf, i, 110)
-   i = write_name_byte(buf, i, 113)
-   i = write_name_byte(buf, i, 117)
-   i = write_name_byte(buf, i, 105)
-   i = write_name_byte(buf, i, 115)
-   i = write_name_byte(buf, i, 105)
-   i = write_name_byte(buf, i, 116)
-   i = write_name_byte(buf, i, 105)
-   i = write_name_byte(buf, i, 111)
-   i = write_name_byte(buf, i, 110)
-   i = write_name_byte(buf, i, 45)
-   i = write_name_byte(buf, i, 84)
-   i = write_name_byte(buf, i, 101)
-   i = write_name_byte(buf, i, 114)
-   i = write_name_byte(buf, i, 109)
-   i = write_name_byte(buf, i, 117)
-   i = write_name_byte(buf, i, 120)
-   i = write_name_byte(buf, i, 32)
-   i = write_name_byte(buf, i, 65)
-   i = write_name_byte(buf, i, 82)
-   i = write_name_byte(buf, i, 77)
-   i = write_name_byte(buf, i, 54)
-   i = write_name_byte(buf, i, 52)
-   i = write_name_byte(buf, i, 32)
-   i = write_name_byte(buf, i, 79)
-   i = write_name_byte(buf, i, 75)
-   i = write_name_byte(buf, i, 10)
+   i = wb(p, i, 47)
+   i = wb(p, i, 100)
+   i = wb(p, i, 101)
+   i = wb(p, i, 118)
+   i = wb(p, i, 47)
+   i = wb(p, i, 112)
+   i = wb(p, i, 116)
+   i = wb(p, i, 109)
+   i = wb(p, i, 120)
+   i = wb(p, i, 0)
    return i
 
-fun write_grid_prefix(buf):
-   store8(buf, 71)
-   store8(buf + 1, 82)
-   store8(buf + 2, 73)
-   store8(buf + 3, 68)
-   store8(buf + 4, 32)
-   return 5
+fun write_pts_path(p, n):
+   i = 0
+   i = wb(p, i, 47)
+   i = wb(p, i, 100)
+   i = wb(p, i, 101)
+   i = wb(p, i, 118)
+   i = wb(p, i, 47)
+   i = wb(p, i, 112)
+   i = wb(p, i, 116)
+   i = wb(p, i, 115)
+   i = wb(p, i, 47)
+   if n >= 100:
+      d = n / 100
+      i = wb(p, i, 48 + d)
+      n = n - d * 100
+   if n >= 10:
+      d = n / 10
+      i = wb(p, i, 48 + d)
+      n = n - d * 10
+   i = wb(p, i, 48 + n)
+   i = wb(p, i, 0)
+   return i
 
-# Allocate 64 KiB flat arena via aarch64 mmap (syscall 222)
-say("step:mmap")
+fun write_sh_path(p):
+   i = 0
+   i = wb(p, i, 47)
+   i = wb(p, i, 115)
+   i = wb(p, i, 121)
+   i = wb(p, i, 115)
+   i = wb(p, i, 116)
+   i = wb(p, i, 101)
+   i = wb(p, i, 109)
+   i = wb(p, i, 47)
+   i = wb(p, i, 98)
+   i = wb(p, i, 105)
+   i = wb(p, i, 110)
+   i = wb(p, i, 47)
+   i = wb(p, i, 115)
+   i = wb(p, i, 104)
+   i = wb(p, i, 0)
+   return i
+
+fun spawn_pty_shell(pathp, argvp, scratch):
+   write_ptmx(pathp)
+   # openat(AT_FDCWD, "/dev/ptmx", O_RDWR|O_NOCTTY, 0)
+   mfd = syscall(56, 0 - 100, pathp, 258, 0)
+   if mfd < 0:
+      return 0 - 1
+   # unlockpt: ioctl(mfd, TIOCSPTLCK, &zero)
+   store64(scratch, 0)
+   syscall(29, mfd, 1074025521, scratch)
+   # get pts number: ioctl(mfd, TIOCGPTN, &ptn)
+   syscall(29, mfd, 2147767344, scratch)
+   ptn = load64(scratch) & 255
+   write_pts_path(pathp, ptn)
+   # clone(SIGCHLD=17, 0, 0, 0, 0) -> 220
+   pid = syscall(220, 17, 0, 0, 0, 0)
+   if pid == 0:
+      syscall(157)
+      sfd_pty = syscall(56, 0 - 100, pathp, 2, 0)
+      if sfd_pty < 0:
+         syscall(94, 127)
+      syscall(29, sfd_pty, 21518, 0)
+      syscall(24, sfd_pty, 0, 0)
+      syscall(24, sfd_pty, 1, 0)
+      syscall(24, sfd_pty, 2, 0)
+      if sfd_pty > 2:
+         syscall(57, sfd_pty)
+      syscall(57, mfd)
+      write_sh_path(pathp)
+      store64(argvp, pathp)
+      store64(argvp + 8, 0)
+      syscall(221, pathp, argvp, 0)
+      syscall(94, 126)
+   # Set master PTY non-blocking: fcntl(mfd, F_SETFL=4, O_NONBLOCK=2048)
+   syscall(25, mfd, 4, 2048)
+   return mfd
+
+fun write_grid_chunk(cfd, src, n, wbuf):
+   store8(wbuf, 71)
+   store8(wbuf + 1, 82)
+   store8(wbuf + 2, 73)
+   store8(wbuf + 3, 68)
+   store8(wbuf + 4, 32)
+   oi = 5
+   i = 0
+   cyc i < n:
+      ch = load8(src + i)
+      if ch == 10:
+         store8(wbuf + oi, 30)
+         oi = oi + 1
+      else:
+         if ch != 13:
+            store8(wbuf + oi, ch)
+            oi = oi + 1
+      i = i + 1
+   store8(wbuf + oi, 10)
+   oi = oi + 1
+   syscall(64, cfd, wbuf, oi)
+   return 0
+
+fun forward_keys_to_pty(rbuf, n, mfd, dbuf):
+   # Check if buffer starts with "KEYS " (75,69,89,83,32)
+   if n < 7:
+      return 0
+   if load8(rbuf) != 75:
+      return 0
+   if load8(rbuf + 1) != 69:
+      return 0
+   if load8(rbuf + 2) != 89:
+      return 0
+   if load8(rbuf + 3) != 83:
+      return 0
+   if load8(rbuf + 4) != 32:
+      return 0
+   # Parse decimal length until space
+   pos = 5
+   klen = 0
+   cyc pos < n and load8(rbuf + pos) >= 48 and load8(rbuf + pos) <= 57:
+      klen = klen * 10 + (load8(rbuf + pos) - 48)
+      pos = pos + 1
+   if pos >= n or load8(rbuf + pos) != 32:
+      return 0
+   pos = pos + 1
+   if pos + klen > n:
+      klen = n - pos
+   if klen <= 0:
+      return 0
+   j = 0
+   cyc j < klen:
+      store8(dbuf + j, load8(rbuf + pos + j))
+      j = j + 1
+   syscall(64, mfd, dbuf, klen)
+   return 1
+
+fun handle_client(cfd, arena):
+   pathp = arena + 128
+   argvp = arena + 160
+   tsp = arena + 192
+   scratch = arena + 208
+   rbuf = arena + 256
+   wbuf = arena + 4352
+   dbuf = arena + 8448
+
+   # timespec = 0 sec, 5 ms (5000000 ns)
+   store64(tsp, 0)
+   store64(tsp + 8, 5000000)
+
+   # Set client socket non-blocking
+   syscall(25, cfd, 4, 2048)
+
+   mfd = spawn_pty_shell(pathp, argvp, scratch)
+   if mfd < 0:
+      return 0
+
+   active = 1
+   cyc active == 1:
+      did = 0
+      # Read commands from Android IME bridge
+      nr = syscall(63, cfd, rbuf, 3900)
+      if nr > 0:
+         did = 1
+         forward_keys_to_pty(rbuf, nr, mfd, dbuf)
+      else:
+         if nr == 0:
+            active = 0
+      # Read shell output from PTY master
+      pr = syscall(63, mfd, rbuf, 3900)
+      if pr > 0:
+         did = 1
+         write_grid_chunk(cfd, rbuf, pr, wbuf)
+      if did == 0:
+         syscall(101, tsp, 0)
+
+   syscall(57, mfd)
+   return 0
+
+# Main entry: allocate 64 KiB arena, listen on @org.inquisition.term.inqterm
 arena = syscall(222, 0, 65536, 3, 34, 0 - 1, 0)
 if arena < 0:
    return 1
 
-addr = arena
-rbuf = arena + 256
-wbuf = arena + 4352
-addrlen = build_abstract_addr(addr)
-
-# aarch64 socket(AF_UNIX=1, SOCK_STREAM=1, 0) -> 198
-say("step:socket")
+addrlen = build_abstract_addr(arena)
 sfd = syscall(198, 1, 1, 0)
 if sfd < 0:
    syscall(215, arena, 65536)
    return 2
 
-# aarch64 bind(sfd, addr, addrlen) -> 200
-say("step:bind")
-rc = syscall(200, sfd, addr, addrlen)
+rc = syscall(200, sfd, arena, addrlen)
 if rc < 0:
    syscall(57, sfd)
    syscall(215, arena, 65536)
    return 3
 
-# aarch64 listen(sfd, 4) -> 201
-say("step:listen")
 rc = syscall(201, sfd, 4)
 if rc < 0:
    syscall(57, sfd)
    syscall(215, arena, 65536)
    return 4
 
-# Accept one client at a time and echo back GRID frames
 running = 1
 cyc running == 1:
-   # aarch64 accept4(sfd, 0, 0, 0) -> 242 (Android seccomp blocks accept=202 with SIGSYS)
-   say("step:accept4")
    cfd = syscall(242, sfd, 0, 0, 0)
    if cfd >= 0:
-      blen = write_banner(wbuf)
-      syscall(64, cfd, wbuf, blen)
-      active = 1
-      cyc active == 1:
-         nr = syscall(63, cfd, rbuf, 3900)
-         if nr <= 0:
-            active = 0
-         else:
-            plen = write_grid_prefix(wbuf)
-            j = 0
-            cyc j < nr:
-               store8(wbuf + plen + j, load8(rbuf + j))
-               j = j + 1
-            outlen = plen + nr
-            if load8(wbuf + outlen - 1) != 10:
-               store8(wbuf + outlen, 10)
-               outlen = outlen + 1
-            syscall(64, cfd, wbuf, outlen)
+      handle_client(cfd, arena)
       syscall(57, cfd)
 
 syscall(57, sfd)
