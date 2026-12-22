@@ -130,7 +130,8 @@ if rc < 0:
 # Accept one client at a time and echo back GRID frames
 running = 1
 cyc running == 1:
-   cfd = syscall(202, sfd, 0, 0)
+   # aarch64 accept4(sfd, 0, 0, 0) -> 242 (Android seccomp blocks accept=202 with SIGSYS)
+   cfd = syscall(242, sfd, 0, 0, 0)
    if cfd >= 0:
       blen = write_banner(wbuf)
       syscall(64, cfd, wbuf, blen)
