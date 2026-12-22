@@ -1869,13 +1869,13 @@ fun do_ls(arena, argc, start_idx):
             else:
                dtype = load8(buf + pos + 18)
                name = buf + pos + 19
-               skip = 0
+               hide_entry = 0
                if is_dot_or_dotdot(name) == 1:
-                  skip = 1
+                  hide_entry = 1
                if show_all == 0:
                   if load8(name) == 46:
-                     skip = 1
-               if skip == 0:
+                     hide_entry = 1
+               if hide_entry == 0:
                   puts_cstr(name)
                   if classify == 1:
                      if dtype == 4:
