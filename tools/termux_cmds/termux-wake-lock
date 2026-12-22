@@ -1,0 +1,7 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+HOME_DIR="${HOME:-/data/data/org.inquisition.term/files/home}"
+mkdir -p "$HOME_DIR/.inqterm"
+date +%s > "$HOME_DIR/.inqterm/wakelock"
+echo "Wake-lock flag set at $HOME_DIR/.inqterm/wakelock"
+echo "(Full Android partial wake-lock requires WAKE_LOCK service support in InqTermActivity.)"
