@@ -1,11 +1,18 @@
 /* Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
- * Minimal InputConnection IME bridge + multi-line Canvas terminal renderer.
- * v2 fixes: visual backspace (\b), ANSI CSI strip, soft line wrapping, and
- * TYPE_TEXT_VARIATION_VISIBLE_PASSWORD to stop Gboard from mangling shell commands.
+ * Minimal InputConnection IME bridge + Canvas terminal renderer (OG-Termux parity v3).
+ * Features:
+ *   - Visible block cursor
+ *   - Basic ANSI 16-color SGR foreground rendering
+ *   - Touch vertical scrollback (auto-snaps to bottom on input)
+ *   - Sticky CTRL / ALT modifier support
+ *   - Visual backspace (\b) + soft line wrapping
+ *   - Clipboard COPY / PASTE + font scaling helpers
  * Zero lambdas so bare javac -bootclasspath android.jar compiles cleanly.
  */
 package org.inquisition.term;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -31,21 +38,53 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class InqTermView extends View {
+    private static final int[] ANSI_STD = new int[]{
+        Color.rgb(30, 30, 30),
+        Color.rgb(229, 57, 53),
+        Color.rgb(67, 160, 71),
+        Color.rgb(253, 216, 53),
+        Color.rgb(66, 165, 245),
+        Color.rgb(171, 71, 188),
+        Color.rgb(38, 198, 218),
+        Color.rgb(235, 235, 235)
+    };
+    private static final int[] ANSI_BRIGHT = new int[]{
+        Color.rgb(120, 120, 120),
+        Color.rgb(255, 112, 102),
+        Color.rgb(129, 224, 134),
+        Color.rgb(255, 241, 118),
+        Color.rgb(130, 200, 255),
+        Color.rgb(225, 140, 245),
+        Color.rgb(120, 238, 250),
+        Color.WHITE
+    };
+
     private final String socketName;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint cursorPaint = new Paint();
     private final AtomicBoolean running = new AtomicBoolean(false);
-    private final StringBuilder scrollBuf = new StringBuilder();
+    private final List<String> lines = new ArrayList<String>();
+    private final List<int[]> lineColors = new ArrayList<int[]>();
+    private final StringBuilder curText = new StringBuilder();
+    private final List<Integer> curCols = new ArrayList<Integer>();
 
     private LocalSocket socket;
     private OutputStream out;
     private volatile String diagLine = "starting...";
-    private String[] frameLines = new String[]{"InqTerm booting..."};
     private int lastRows = 24;
     private int lastCols = 40;
+    private float textSize = 26f;
     private float cellW = 18f;
     private float cellH = 34f;
+    private int curFg = Color.WHITE;
     private boolean inEsc = false;
     private boolean inCsi = false;
+    private final StringBuilder csiBuf = new StringBuilder();
+    private int scrollOffset = 0;
+    private float lastTouchY = 0f;
+    private boolean didScroll = false;
+    private volatile boolean ctrlActive = false;
+    private volatile boolean altActive = false;
 
     public InqTermView(Context context, String socketName) {
         super(context);
@@ -53,11 +92,75 @@ public final class InqTermView extends View {
         setFocusable(true);
         setFocusableInTouchMode(true);
         paint.setTypeface(Typeface.MONOSPACE);
-        paint.setTextSize(26f);
-        paint.setColor(Color.WHITE);
-        cellW = Math.max(10f, paint.measureText("M"));
+        cursorPaint.setColor(Color.WHITE);
+        recalcMetrics();
+    }
+
+    private void recalcMetrics() {
+        paint.setTextSize(textSize);
+        cellW = Math.max(8f, paint.measureText("M"));
         Paint.FontMetrics fm = paint.getFontMetrics();
-        cellH = Math.max(20f, fm.descent - fm.ascent + 6f);
+        cellH = Math.max(16f, fm.descent - fm.ascent + 6f);
+        if (getWidth() > 0 && getHeight() > 0) {
+            int cols = Math.max(10, (int) ((getWidth() - 12f) / cellW));
+            int rows = Math.max(4, (int) (getHeight() / cellH));
+            if (rows != lastRows || cols != lastCols) {
+                lastRows = rows;
+                lastCols = cols;
+                sendResize(rows, cols);
+            }
+        }
+    }
+
+    public void adjustFontSize(float delta) {
+        textSize = Math.max(14f, Math.min(44f, textSize + delta));
+        recalcMetrics();
+        invalidate();
+    }
+
+    public void toggleCtrl() {
+        ctrlActive = !ctrlActive;
+    }
+
+    public void toggleAlt() {
+        altActive = !altActive;
+    }
+
+    public boolean isCtrlActive() {
+        return ctrlActive;
+    }
+
+    public boolean isAltActive() {
+        return altActive;
+    }
+
+    public void pasteFromClipboard() {
+        ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip()) {
+            return;
+        }
+        ClipData data = cm.getPrimaryClip();
+        if (data == null || data.getItemCount() == 0) {
+            return;
+        }
+        CharSequence txt = data.getItemAt(0).getText();
+        if (txt != null && txt.length() > 0) {
+            sendRawBytes(txt.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    public void copyBufferToClipboard() {
+        ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        int from = Math.max(0, lines.size() - 40);
+        for (int i = from; i < lines.size(); i++) {
+            sb.append(lines.get(i)).append('\n');
+        }
+        sb.append(curText);
+        cm.setPrimaryClip(ClipData.newPlainText("InqTerm", sb.toString()));
     }
 
     public void setDiag(final String status) {
@@ -65,55 +168,68 @@ public final class InqTermView extends View {
         post(new Runnable() {
             @Override
             public void run() {
-                frameLines = new String[]{diagLine, "connecting to @" + socketName + "..."};
-                invalidate();
+                lines.clear();
+                lineColors.clear();
+                curText.setLength(0);
+                curCols.clear();
+                appendChunk(diagLine + "\nconnecting to @" + socketName + "...\n");
             }
         });
     }
 
-    private void rebuildLines() {
-        String all = scrollBuf.toString();
-        int wrapCols = Math.max(10, lastCols - 1);
-        List<String> wrapped = new ArrayList<String>();
-        int start = 0;
-        int len = all.length();
-        for (int i = 0; i <= len; i++) {
-            boolean atEnd = (i == len);
-            boolean atNl = (!atEnd && all.charAt(i) == '\n');
-            if (atNl || atEnd) {
-                String seg = all.substring(start, i);
-                if (seg.length() == 0) {
-                    wrapped.add("");
-                } else {
-                    int pos = 0;
-                    while (pos < seg.length()) {
-                        int end = Math.min(pos + wrapCols, seg.length());
-                        wrapped.add(seg.substring(pos, end));
-                        pos = end;
-                    }
-                }
-                start = i + 1;
+    private void commitCurrentLine() {
+        lines.add(curText.toString());
+        int[] cols = new int[curCols.size()];
+        for (int i = 0; i < cols.length; i++) {
+            cols[i] = curCols.get(i).intValue();
+        }
+        lineColors.add(cols);
+        curText.setLength(0);
+        curCols.clear();
+        int maxLines = 500;
+        while (lines.size() > maxLines) {
+            lines.remove(0);
+            lineColors.remove(0);
+        }
+    }
+
+    private void applySgr(String params) {
+        if (params.length() == 0) {
+            curFg = Color.WHITE;
+            return;
+        }
+        String[] parts = params.split(";");
+        for (int i = 0; i < parts.length; i++) {
+            int code;
+            try {
+                code = Integer.parseInt(parts[i]);
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            if (code == 0 || code == 39) {
+                curFg = Color.WHITE;
+            } else if (code >= 30 && code <= 37) {
+                curFg = ANSI_STD[code - 30];
+            } else if (code >= 90 && code <= 97) {
+                curFg = ANSI_BRIGHT[code - 90];
             }
         }
-        int visible = Math.max(1, lastRows - 2);
-        int from = Math.max(0, wrapped.size() - visible);
-        int count = wrapped.size() - from;
-        String[] tail = new String[count];
-        for (int i = 0; i < count; i++) {
-            tail[i] = wrapped.get(from + i);
-        }
-        frameLines = tail;
     }
 
     private void appendChunk(String chunk) {
-        // Record separator 0x1e represents newline inside a single GRID line
         String decoded = chunk.replace('\u001e', '\n');
-        int len = decoded.length();
-        for (int i = 0; i < len; i++) {
+        int wrapCols = Math.max(10, lastCols);
+        for (int i = 0; i < decoded.length(); i++) {
             char c = decoded.charAt(i);
             if (inCsi) {
                 if (c >= 0x40 && c <= 0x7e) {
+                    if (c == 'm') {
+                        applySgr(csiBuf.toString());
+                    }
+                    csiBuf.setLength(0);
                     inCsi = false;
+                } else {
+                    csiBuf.append(c);
                 }
                 continue;
             }
@@ -121,6 +237,7 @@ public final class InqTermView extends View {
                 inEsc = false;
                 if (c == '[') {
                     inCsi = true;
+                    csiBuf.setLength(0);
                 }
                 continue;
             }
@@ -129,24 +246,39 @@ public final class InqTermView extends View {
                 continue;
             }
             if (c == '\b' || c == 0x7f) {
-                int curLen = scrollBuf.length();
-                if (curLen > 0 && scrollBuf.charAt(curLen - 1) != '\n') {
-                    scrollBuf.deleteCharAt(curLen - 1);
+                int len = curText.length();
+                if (len > 0) {
+                    curText.deleteCharAt(len - 1);
+                    curCols.remove(len - 1);
                 }
                 continue;
             }
             if (c == '\r') {
                 continue;
             }
-            if (c == '\n' || c >= 0x20 || c == '\t') {
-                scrollBuf.append(c);
+            if (c == '\n') {
+                commitCurrentLine();
+                continue;
+            }
+            if (c == '\t') {
+                int spaces = 4 - (curText.length() % 4);
+                for (int s = 0; s < spaces; s++) {
+                    if (curText.length() >= wrapCols) {
+                        commitCurrentLine();
+                    }
+                    curText.append(' ');
+                    curCols.add(Integer.valueOf(curFg));
+                }
+                continue;
+            }
+            if (c >= 0x20) {
+                if (curText.length() >= wrapCols) {
+                    commitCurrentLine();
+                }
+                curText.append(c);
+                curCols.add(Integer.valueOf(curFg));
             }
         }
-        int maxChars = 6000;
-        if (scrollBuf.length() > maxChars) {
-            scrollBuf.delete(0, scrollBuf.length() - maxChars);
-        }
-        rebuildLines();
         invalidate();
     }
 
@@ -188,13 +320,7 @@ public final class InqTermView extends View {
                     post(new Runnable() {
                         @Override
                         public void run() {
-                            frameLines = new String[]{
-                                diagLine,
-                                "ERR: connect failed after " + maxAttempts + " tries",
-                                "sock: @" + socketName,
-                                "reason: " + errMsg
-                            };
-                            invalidate();
+                            appendChunk("ERR: connect failed: " + errMsg + "\n");
                         }
                     });
                     return;
@@ -203,8 +329,12 @@ public final class InqTermView extends View {
                 post(new Runnable() {
                     @Override
                     public void run() {
-                        scrollBuf.setLength(0);
-                        appendChunk("InqTerm /system/bin/sh ready\n");
+                        lines.clear();
+                        lineColors.clear();
+                        curText.setLength(0);
+                        curCols.clear();
+                        scrollOffset = 0;
+                        appendChunk("InqTerm ready (keys: ~/.inqterm/keys.txt)\n");
                     }
                 });
 
@@ -247,7 +377,12 @@ public final class InqTermView extends View {
         }
     }
 
-    private void sendKeys(final byte[] utf8) {
+    public void sendRawSeq(String seq) {
+        sendRawBytes(seq.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public void sendRawBytes(final byte[] utf8) {
+        scrollOffset = 0;
         if (out == null || utf8 == null || utf8.length == 0) {
             return;
         }
@@ -266,6 +401,37 @@ public final class InqTermView extends View {
                 }
             }
         }, "inq-ime-tx").start();
+    }
+
+    public void sendTextWithMods(String text) {
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        boolean useCtrl = ctrlActive;
+        boolean useAlt = altActive;
+        ctrlActive = false;
+        altActive = false;
+        if (useCtrl && text.length() == 1) {
+            char ch = Character.toUpperCase(text.charAt(0));
+            if (ch >= '@' && ch <= '_') {
+                byte code = (byte) (ch - 64);
+                if (useAlt) {
+                    sendRawBytes(new byte[]{0x1b, code});
+                } else {
+                    sendRawBytes(new byte[]{code});
+                }
+                return;
+            }
+        }
+        byte[] raw = text.getBytes(StandardCharsets.UTF_8);
+        if (useAlt) {
+            byte[] prefixed = new byte[raw.length + 1];
+            prefixed[0] = 0x1b;
+            System.arraycopy(raw, 0, prefixed, 1, raw.length);
+            sendRawBytes(prefixed);
+        } else {
+            sendRawBytes(raw);
+        }
     }
 
     private void sendResize(int rows, int cols) {
@@ -290,13 +456,24 @@ public final class InqTermView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        int cols = Math.max(1, (int) (w / cellW));
-        int rows = Math.max(1, (int) (h / cellH));
-        if (rows != lastRows || cols != lastCols) {
-            lastRows = rows;
-            lastCols = cols;
-            rebuildLines();
-            sendResize(rows, cols);
+        recalcMetrics();
+    }
+
+    private void drawColoredLine(Canvas canvas, String text, int[] colors, float y) {
+        float x = 6f;
+        int n = text.length();
+        int i = 0;
+        while (i < n) {
+            int col = (colors != null && i < colors.length) ? colors[i] : Color.WHITE;
+            int j = i + 1;
+            while (j < n && ((colors != null && j < colors.length) ? colors[j] : Color.WHITE) == col) {
+                j++;
+            }
+            paint.setColor(col);
+            String run = text.substring(i, j);
+            canvas.drawText(run, x, y, paint);
+            x += paint.measureText(run);
+            i = j;
         }
     }
 
@@ -304,24 +481,62 @@ public final class InqTermView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.drawColor(Color.BLACK);
+
+        int totalRows = lines.size() + 1;
+        int visible = Math.max(1, (int) (getHeight() / cellH));
+        int maxScroll = Math.max(0, totalRows - visible);
+        if (scrollOffset > maxScroll) {
+            scrollOffset = maxScroll;
+        }
+        int end = totalRows - scrollOffset;
+        int start = Math.max(0, end - visible);
+
         float y = cellH;
-        for (String rowText : frameLines) {
-            canvas.drawText(rowText, 8f, y, paint);
-            y += cellH;
-            if (y > getHeight() + cellH) {
-                break;
+        for (int idx = start; idx < end; idx++) {
+            if (idx < lines.size()) {
+                drawColoredLine(canvas, lines.get(idx), lineColors.get(idx), y);
+            } else {
+                String active = curText.toString();
+                int[] cols = new int[curCols.size()];
+                for (int c = 0; c < cols.length; c++) {
+                    cols[c] = curCols.get(c).intValue();
+                }
+                drawColoredLine(canvas, active, cols, y);
+                float cx = 6f + paint.measureText(active);
+                canvas.drawRect(cx, y - cellH + 8f, cx + cellW, y + 4f, cursorPaint);
             }
+            y += cellH;
         }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_UP) {
-            requestFocus();
-            InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-            if (imm != null) {
-                imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+        int action = event.getAction();
+        if (action == MotionEvent.ACTION_DOWN) {
+            lastTouchY = event.getY();
+            didScroll = false;
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE) {
+            float dy = event.getY() - lastTouchY;
+            if (Math.abs(dy) >= cellH) {
+                int step = (int) (dy / cellH);
+                scrollOffset = Math.max(0, scrollOffset + step);
+                lastTouchY = event.getY();
+                didScroll = true;
+                invalidate();
             }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            if (!didScroll) {
+                requestFocus();
+                InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+                }
+            }
+            return true;
         }
         return true;
     }
@@ -333,7 +548,6 @@ public final class InqTermView extends View {
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
-        // VISIBLE_PASSWORD + NO_SUGGESTIONS disables Gboard autocorrect/prediction mangling
         outAttrs.inputType = EditorInfo.TYPE_CLASS_TEXT
             | EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             | EditorInfo.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
@@ -342,7 +556,7 @@ public final class InqTermView extends View {
             @Override
             public boolean commitText(CharSequence text, int newCursorPosition) {
                 if (text != null && text.length() > 0) {
-                    sendKeys(text.toString().getBytes(StandardCharsets.UTF_8));
+                    sendTextWithMods(text.toString());
                 }
                 return true;
             }
@@ -351,7 +565,7 @@ public final class InqTermView extends View {
             public boolean deleteSurroundingText(int beforeLength, int afterLength) {
                 int count = Math.max(1, beforeLength);
                 for (int i = 0; i < count; i++) {
-                    sendKeys(new byte[]{0x7f});
+                    sendRawBytes(new byte[]{0x7f});
                 }
                 return true;
             }
@@ -361,16 +575,16 @@ public final class InqTermView extends View {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     int code = event.getKeyCode();
                     if (code == KeyEvent.KEYCODE_ENTER) {
-                        sendKeys(new byte[]{0x0a});
+                        sendRawBytes(new byte[]{0x0a});
                         return true;
                     }
                     if (code == KeyEvent.KEYCODE_DEL) {
-                        sendKeys(new byte[]{0x7f});
+                        sendRawBytes(new byte[]{0x7f});
                         return true;
                     }
                     int ch = event.getUnicodeChar();
                     if (ch != 0) {
-                        sendKeys(new String(Character.toChars(ch)).getBytes(StandardCharsets.UTF_8));
+                        sendTextWithMods(new String(Character.toChars(ch)));
                         return true;
                     }
                 }
