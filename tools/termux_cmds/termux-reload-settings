@@ -1,0 +1,11 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+HOME_DIR="${HOME:-/data/data/org.inquisition.term/files/home}"
+CFG_DIR="$HOME_DIR/.inqterm"
+mkdir -p "$CFG_DIR"
+date +%s > "$CFG_DIR/reload"
+if [ -f "$CFG_DIR/keys.txt" ]; then
+  echo "Reload requested ($CFG_DIR/keys.txt found). Reopen InqTerm if keys do not update immediately."
+else
+  echo "Reload requested (no $CFG_DIR/keys.txt yet; using default 2-row Extra Keys)."
+fi
