@@ -470,6 +470,49 @@ fun forward_keys_to_pty(rbuf, n, mfd, dbuf):
    syscall(64, mfd, dbuf, klen)
    return 1
 
+fun handle_resize(rbuf, n, mfd, scratch):
+   # Check if buffer starts with "RESIZE " (82,69,83,73,90,69,32)
+   if n < 10:
+      return 0
+   if load8(rbuf) != 82:
+      return 0
+   if load8(rbuf + 1) != 69:
+      return 0
+   if load8(rbuf + 2) != 83:
+      return 0
+   if load8(rbuf + 3) != 73:
+      return 0
+   if load8(rbuf + 4) != 90:
+      return 0
+   if load8(rbuf + 5) != 69:
+      return 0
+   if load8(rbuf + 6) != 32:
+      return 0
+   pos = 7
+   rows = 0
+   cyc pos < n and load8(rbuf + pos) >= 48 and load8(rbuf + pos) <= 57:
+      rows = rows * 10 + (load8(rbuf + pos) - 48)
+      pos = pos + 1
+   if pos >= n or load8(rbuf + pos) != 32:
+      return 0
+   pos = pos + 1
+   cols = 0
+   cyc pos < n and load8(rbuf + pos) >= 48 and load8(rbuf + pos) <= 57:
+      cols = cols * 10 + (load8(rbuf + pos) - 48)
+      pos = pos + 1
+   if rows < 1:
+      rows = 24
+   if cols < 1:
+      cols = 40
+   # struct winsize { u16 ws_row, u16 ws_col, u16 ws_xpixel, u16 ws_ypixel }
+   store8(scratch, rows & 255)
+   store8(scratch + 1, (rows >> 8) & 255)
+   store8(scratch + 2, cols & 255)
+   store8(scratch + 3, (cols >> 8) & 255)
+   store64(scratch + 4, 0)
+   syscall(29, mfd, 21524, scratch)
+   return 1
+
 fun handle_client(cfd, arena):
    pathp = arena + 128
    argvp = arena + 160
@@ -497,7 +540,8 @@ fun handle_client(cfd, arena):
       nr = syscall(63, cfd, rbuf, 3900)
       if nr > 0:
          did = 1
-         forward_keys_to_pty(rbuf, nr, mfd, dbuf)
+         if forward_keys_to_pty(rbuf, nr, mfd, dbuf) == 0:
+            handle_resize(rbuf, nr, mfd, scratch)
       else:
          if nr == 0:
             active = 0
