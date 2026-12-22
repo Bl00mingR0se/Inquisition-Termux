@@ -1,0 +1,7 @@
+build/
+target/
+*.apk
+*.idsig
+*.keystore
+*.bin
+*.so
