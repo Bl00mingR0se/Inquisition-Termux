@@ -67,6 +67,7 @@ public final class InqTermView extends View {
     private final List<int[]> lineColors = new ArrayList<int[]>();
     private final StringBuilder curText = new StringBuilder();
     private final List<Integer> curCols = new ArrayList<Integer>();
+    private int curPos = 0;
 
     private LocalSocket socket;
     private OutputStream out;
@@ -102,7 +103,7 @@ public final class InqTermView extends View {
         Paint.FontMetrics fm = paint.getFontMetrics();
         cellH = Math.max(16f, fm.descent - fm.ascent + 6f);
         if (getWidth() > 0 && getHeight() > 0) {
-            int cols = Math.max(10, (int) ((getWidth() - 12f) / cellW));
+            int cols = Math.max(20, (int) ((getWidth() - 16f) / cellW));
             int rows = Math.max(4, (int) (getHeight() / cellH));
             if (rows != lastRows || cols != lastCols) {
                 lastRows = rows;
@@ -186,6 +187,7 @@ public final class InqTermView extends View {
         lineColors.add(cols);
         curText.setLength(0);
         curCols.clear();
+        curPos = 0;
         int maxLines = 500;
         while (lines.size() > maxLines) {
             lines.remove(0);
@@ -216,16 +218,117 @@ public final class InqTermView extends View {
         }
     }
 
+    private int parseCsiInt(String params, int idx, int defVal) {
+        if (params == null || params.length() == 0) {
+            return defVal;
+        }
+        String[] parts = params.split(";");
+        if (idx >= parts.length || parts[idx].length() == 0) {
+            return defVal;
+        }
+        try {
+            return Integer.parseInt(parts[idx].replace("?", ""));
+        } catch (NumberFormatException ignored) {
+            return defVal;
+        }
+    }
+
+    private void putCharAtCursor(char c, int wrapCols) {
+        if (curPos >= wrapCols) {
+            commitCurrentLine();
+        }
+        if (curPos < curText.length()) {
+            curText.setCharAt(curPos, c);
+            curCols.set(curPos, Integer.valueOf(curFg));
+        } else {
+            while (curText.length() < curPos) {
+                curText.append(' ');
+                curCols.add(Integer.valueOf(curFg));
+            }
+            curText.append(c);
+            curCols.add(Integer.valueOf(curFg));
+        }
+        curPos++;
+    }
+
+    private void applyCsi(char cmd, String params) {
+        if (cmd == 'm') {
+            applySgr(params);
+            return;
+        }
+        if (cmd == 'K') {
+            int mode = parseCsiInt(params, 0, 0);
+            if (mode == 0) {
+                if (curPos < curText.length()) {
+                    curText.setLength(curPos);
+                    while (curCols.size() > curPos) {
+                        curCols.remove(curCols.size() - 1);
+                    }
+                }
+            } else if (mode == 1) {
+                int end = Math.min(curPos + 1, curText.length());
+                for (int k = 0; k < end; k++) {
+                    curText.setCharAt(k, ' ');
+                    curCols.set(k, Integer.valueOf(curFg));
+                }
+            } else if (mode == 2) {
+                curText.setLength(0);
+                curCols.clear();
+                curPos = 0;
+            }
+            return;
+        }
+        if (cmd == 'J') {
+            int mode = parseCsiInt(params, 0, 0);
+            if (mode == 2 || mode == 3) {
+                lines.clear();
+                lineColors.clear();
+                curText.setLength(0);
+                curCols.clear();
+                curPos = 0;
+                scrollOffset = 0;
+            } else if (mode == 0 && curPos < curText.length()) {
+                curText.setLength(curPos);
+                while (curCols.size() > curPos) {
+                    curCols.remove(curCols.size() - 1);
+                }
+            }
+            return;
+        }
+        if (cmd == 'H' || cmd == 'f') {
+            int col = parseCsiInt(params, 1, 1);
+            curPos = Math.max(0, col - 1);
+            if (params.length() == 0 || params.equals("1;1")) {
+                curPos = 0;
+            }
+            return;
+        }
+        if (cmd == 'D') {
+            int n = Math.max(1, parseCsiInt(params, 0, 1));
+            curPos = Math.max(0, curPos - n);
+            return;
+        }
+        if (cmd == 'C') {
+            int n = Math.max(1, parseCsiInt(params, 0, 1));
+            int wrapCols = Math.max(20, lastCols);
+            curPos = Math.min(wrapCols - 1, curPos + n);
+            return;
+        }
+        if (cmd == 'G') {
+            int col = Math.max(1, parseCsiInt(params, 0, 1));
+            int wrapCols = Math.max(20, lastCols);
+            curPos = Math.min(wrapCols - 1, col - 1);
+        }
+    }
+
     private void appendChunk(String chunk) {
         String decoded = chunk.replace('\u001e', '\n');
-        int wrapCols = Math.max(10, lastCols);
+        int wrapCols = Math.max(20, lastCols);
         for (int i = 0; i < decoded.length(); i++) {
             char c = decoded.charAt(i);
             if (inCsi) {
                 if (c >= 0x40 && c <= 0x7e) {
-                    if (c == 'm') {
-                        applySgr(csiBuf.toString());
-                    }
+                    applyCsi(c, csiBuf.toString());
                     csiBuf.setLength(0);
                     inCsi = false;
                 } else {
@@ -245,15 +348,22 @@ public final class InqTermView extends View {
                 inEsc = true;
                 continue;
             }
-            if (c == '\b' || c == 0x7f) {
-                int len = curText.length();
-                if (len > 0) {
-                    curText.deleteCharAt(len - 1);
-                    curCols.remove(len - 1);
+            if (c == '\b') {
+                if (curPos > 0) {
+                    curPos--;
+                }
+                continue;
+            }
+            if (c == 0x7f) {
+                if (curPos > 0 && curPos <= curText.length()) {
+                    curPos--;
+                    curText.deleteCharAt(curPos);
+                    curCols.remove(curPos);
                 }
                 continue;
             }
             if (c == '\r') {
+                curPos = 0;
                 continue;
             }
             if (c == '\n') {
@@ -261,22 +371,14 @@ public final class InqTermView extends View {
                 continue;
             }
             if (c == '\t') {
-                int spaces = 4 - (curText.length() % 4);
+                int spaces = 4 - (curPos % 4);
                 for (int s = 0; s < spaces; s++) {
-                    if (curText.length() >= wrapCols) {
-                        commitCurrentLine();
-                    }
-                    curText.append(' ');
-                    curCols.add(Integer.valueOf(curFg));
+                    putCharAtCursor(' ', wrapCols);
                 }
                 continue;
             }
             if (c >= 0x20) {
-                if (curText.length() >= wrapCols) {
-                    commitCurrentLine();
-                }
-                curText.append(c);
-                curCols.add(Integer.valueOf(curFg));
+                putCharAtCursor(c, wrapCols);
             }
         }
         invalidate();
@@ -335,6 +437,7 @@ public final class InqTermView extends View {
                         curCols.clear();
                         scrollOffset = 0;
                         appendChunk("InqTerm ready (keys: ~/.inqterm/keys.txt)\n");
+                        post(new Runnable() { @Override public void run() { recalcMetrics(); sendResize(lastRows, lastCols); } });
                     }
                 });
 
@@ -502,7 +605,8 @@ public final class InqTermView extends View {
                     cols[c] = curCols.get(c).intValue();
                 }
                 drawColoredLine(canvas, active, cols, y);
-                float cx = 6f + paint.measureText(active);
+                int cIdx = Math.min(curPos, active.length());
+                float cx = 6f + paint.measureText(active.substring(0, cIdx));
                 canvas.drawRect(cx, y - cellH + 8f, cx + cellW, y + 4f, cursorPaint);
             }
             y += cellH;
