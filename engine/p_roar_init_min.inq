@@ -1,0 +1,54 @@
+# Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
+# Inquisition-language / P-Roar (clean-room, flat-RAM, pure .inq)
+# p_roar_init_min.inq - Minimal PID 1 / bootstrap & optional fb0/DRM selector
+
+fun init_phase_boot():
+   return 0
+
+fun init_phase_mounts():
+   return 1
+
+fun init_phase_ipc():
+   return 2
+
+fun init_phase_pty():
+   return 3
+
+fun init_phase_running():
+   return 4
+
+fun init_phase_shutdown():
+   return 5
+
+fun init_fb_mode_none():
+   return 0
+
+fun init_fb_mode_fb0():
+   return 1
+
+fun init_fb_mode_drm():
+   return 2
+
+fun init_next_phase(phase):
+   if phase >= init_phase_shutdown():
+      return init_phase_shutdown()
+   return phase + 1
+
+fun init_select_display(has_drm, has_fb0):
+   if has_drm == 1:
+      return init_fb_mode_drm()
+   if has_fb0 == 1:
+      return init_fb_mode_fb0()
+   return init_fb_mode_none()
+
+if init_select_display(0, 1) != init_fb_mode_fb0():
+   say("p_roar_init_min FAIL: fb0")
+   return 1
+if init_select_display(1, 1) != init_fb_mode_drm():
+   say("p_roar_init_min FAIL: drm")
+   return 2
+if init_next_phase(init_phase_boot()) != init_phase_mounts():
+   say("p_roar_init_min FAIL: next phase")
+   return 3
+say("p_roar_init_min OK")
+return 0
