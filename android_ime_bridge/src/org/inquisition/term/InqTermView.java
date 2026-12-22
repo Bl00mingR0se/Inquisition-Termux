@@ -1,6 +1,6 @@
 /* Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
  * Minimal InputConnection IME bridge + Canvas grid painter over AF_UNIX LocalSocket.
- * Zero lambdas so raw javac -bootclasspath android.jar compiles cleanly without LambdaMetafactory.
+ * Includes connect retry loop and on-screen diagnostic lines. Zero lambdas.
  */
 package org.inquisition.term;
 
@@ -33,7 +33,8 @@ public final class InqTermView extends View {
 
     private LocalSocket socket;
     private OutputStream out;
-    private String[] frameLines = new String[]{"InqTerm IME bridge waiting for p_roar_ipc..."};
+    private volatile String diagLine = "starting...";
+    private String[] frameLines = new String[]{"InqTerm booting..."};
     private int lastRows = 24;
     private int lastCols = 80;
     private float cellW = 18f;
@@ -45,26 +46,76 @@ public final class InqTermView extends View {
         setFocusable(true);
         setFocusableInTouchMode(true);
         paint.setTypeface(Typeface.MONOSPACE);
-        paint.setTextSize(28f);
+        paint.setTextSize(26f);
         paint.setColor(Color.WHITE);
         cellW = Math.max(10f, paint.measureText("M"));
         Paint.FontMetrics fm = paint.getFontMetrics();
         cellH = Math.max(20f, fm.descent - fm.ascent + 6f);
     }
 
-    public void connectAsync() {
+    public void setDiag(final String status) {
+        diagLine = status == null ? "" : status;
+        post(new Runnable() {
+            @Override
+            public void run() {
+                frameLines = new String[]{diagLine, "connecting to @" + socketName + "..."};
+                invalidate();
+            }
+        });
+    }
+
+    public void connectWithRetry(final int maxAttempts, final long delayMs) {
         if (!running.compareAndSet(false, true)) {
             return;
         }
         new Thread(new Runnable() {
             @Override
             public void run() {
-                try {
-                    socket = new LocalSocket();
-                    socket.connect(new LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT));
-                    out = socket.getOutputStream();
-                    sendResize(lastRows, lastCols);
+                IOException lastErr = null;
+                boolean connected = false;
+                for (int attempt = 1; attempt <= maxAttempts && running.get(); attempt++) {
+                    LocalSocket candidate = null;
+                    try {
+                        candidate = new LocalSocket();
+                        candidate.connect(new LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT));
+                        socket = candidate;
+                        out = socket.getOutputStream();
+                        connected = true;
+                        break;
+                    } catch (IOException e) {
+                        lastErr = e;
+                        if (candidate != null) {
+                            try {
+                                candidate.close();
+                            } catch (IOException ignored) {
+                            }
+                        }
+                        try {
+                            Thread.sleep(delayMs);
+                        } catch (InterruptedException ignored) {
+                        }
+                    }
+                }
 
+                if (!connected) {
+                    final String errMsg = lastErr == null ? "unknown error" : lastErr.getMessage();
+                    post(new Runnable() {
+                        @Override
+                        public void run() {
+                            frameLines = new String[]{
+                                diagLine,
+                                "ERR: connect failed after " + maxAttempts + " tries",
+                                "sock: @" + socketName,
+                                "reason: " + errMsg
+                            };
+                            invalidate();
+                        }
+                    });
+                    return;
+                }
+
+                sendResize(lastRows, lastCols);
+                try {
                     BufferedReader reader = new BufferedReader(
                         new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
                     );
@@ -81,11 +132,14 @@ public final class InqTermView extends View {
                             });
                         }
                     }
-                } catch (IOException ignored) {
+                } catch (final IOException e) {
                     post(new Runnable() {
                         @Override
                         public void run() {
-                            frameLines = new String[]{"InqTerm bridge disconnected (start p_roar_ipc)."};
+                            frameLines = new String[]{
+                                diagLine,
+                                "ERR: stream closed: " + e.getMessage()
+                            };
                             invalidate();
                         }
                     });
@@ -162,7 +216,7 @@ public final class InqTermView extends View {
         canvas.drawColor(Color.BLACK);
         float y = cellH;
         for (String rowText : frameLines) {
-            canvas.drawText(rowText, 4f, y, paint);
+            canvas.drawText(rowText, 8f, y, paint);
             y += cellH;
             if (y > getHeight() + cellH) {
                 break;
