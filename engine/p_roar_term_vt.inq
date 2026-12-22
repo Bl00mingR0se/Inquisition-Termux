@@ -1,0 +1,90 @@
+# Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
+# Inquisition-language / P-Roar (clean-room, flat-RAM, pure .inq)
+# p_roar_term_vt.inq - UTF-8 + ANSI/VT100 state machine & flat scrollback
+# Zero dynamic heap allocation. Fixed ring buffer + dirty-row bitmask.
+
+fun vt_state_ground():
+   return 0
+
+fun vt_state_esc():
+   return 1
+
+fun vt_state_csi():
+   return 2
+
+fun vt_state_osc():
+   return 3
+
+fun vt_default_rows():
+   return 24
+
+fun vt_default_cols():
+   return 80
+
+fun vt_scrollback_lines():
+   return 512
+
+fun vt_cell_index(row, col, cols):
+   return row * cols + col
+
+fun vt_step_state(state, byte_val):
+   if state == vt_state_ground():
+      if byte_val == 27:
+         return vt_state_esc()
+      return vt_state_ground()
+   if state == vt_state_esc():
+      if byte_val == 91:
+         return vt_state_csi()
+      if byte_val == 93:
+         return vt_state_osc()
+      return vt_state_ground()
+   if state == vt_state_csi():
+      if byte_val >= 64 and byte_val <= 126:
+         return vt_state_ground()
+      return vt_state_csi()
+   if state == vt_state_osc():
+      if byte_val == 7:
+         return vt_state_ground()
+      if byte_val == 27:
+         return vt_state_esc()
+      return vt_state_osc()
+   return vt_state_ground()
+
+fun vt_is_printable(byte_val):
+   if byte_val >= 32 and byte_val <= 126:
+      return 1
+   return 0
+
+fun vt_utf8_seq_len(lead_byte):
+   if lead_byte < 128:
+      return 1
+   if lead_byte >= 194 and lead_byte <= 223:
+      return 2
+   if lead_byte >= 224 and lead_byte <= 239:
+      return 3
+   if lead_byte >= 240 and lead_byte <= 244:
+      return 4
+   return 1
+
+fun vt_dirty_bit(row):
+   bit = 1
+   i = 0
+   cyc i < row:
+      bit = bit * 2
+      i = i + 1
+   return bit
+
+s1 = vt_step_state(vt_state_ground(), 27)
+s2 = vt_step_state(s1, 91)
+s3 = vt_step_state(s2, 109)
+if s3 != vt_state_ground():
+   say("p_roar_term_vt FAIL: csi")
+   return 1
+if vt_utf8_seq_len(226) != 3:
+   say("p_roar_term_vt FAIL: utf8")
+   return 2
+if vt_dirty_bit(4) != 16:
+   say("p_roar_term_vt FAIL: dirty_bit")
+   return 3
+say("p_roar_term_vt OK")
+return 0
