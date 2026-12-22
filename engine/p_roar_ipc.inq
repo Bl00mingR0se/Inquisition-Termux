@@ -1,0 +1,80 @@
+# Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
+# Inquisition-language / P-Roar (clean-room, flat-RAM, pure .inq)
+# p_roar_ipc.inq - AF_UNIX local socket wire protocol & flat ring buffer
+# Wire commands (Android IME bridge <-> pure .inq engine):
+#   Java -> .inq:  KEYS <len> <utf8_bytes>
+#   Java -> .inq:  RESIZE <rows> <cols>
+#   .inq -> Java:  GRID <rows> <cols> <cells>
+
+fun ipc_msg_none():
+   return 0
+
+fun ipc_msg_keys():
+   return 1
+
+fun ipc_msg_resize():
+   return 2
+
+fun ipc_msg_grid():
+   return 3
+
+fun ipc_msg_ping():
+   return 4
+
+fun ipc_ring_cap():
+   return 65536
+
+fun ipc_ring_next(pos, cap):
+   next = pos + 1
+   if next >= cap:
+      return 0
+   return next
+
+fun ipc_ring_avail(head, tail, cap):
+   if head >= tail:
+      return head - tail
+   return cap - tail + head
+
+fun ipc_ring_free(head, tail, cap):
+   used = ipc_ring_avail(head, tail, cap)
+   limit = cap - 1
+   if used >= limit:
+      return 0
+   return limit - used
+
+fun ipc_clamp_dim(val, min_v, max_v):
+   if val < min_v:
+      return min_v
+   if val > max_v:
+      return max_v
+   return val
+
+fun ipc_validate_resize(rows, cols):
+   safe_r = ipc_clamp_dim(rows, 1, 240)
+   safe_c = ipc_clamp_dim(cols, 1, 400)
+   if safe_r == rows and safe_c == cols:
+      return 1
+   return 0
+
+fun ipc_max_payload():
+   return 16384
+
+fun ipc_check_frame(msg_kind, payload_len):
+   if msg_kind < 1 or msg_kind > 4:
+      return 0
+   if payload_len < 0 or payload_len > ipc_max_payload():
+      return 0
+   return 1
+
+free_b = ipc_ring_free(0, 0, ipc_ring_cap())
+if free_b != 65535:
+   say("p_roar_ipc FAIL: ring_free")
+   return 1
+if ipc_validate_resize(24, 80) != 1:
+   say("p_roar_ipc FAIL: resize")
+   return 2
+if ipc_check_frame(ipc_msg_keys(), 16) != 1:
+   say("p_roar_ipc FAIL: frame")
+   return 3
+say("p_roar_ipc OK")
+return 0
