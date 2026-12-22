@@ -1,6 +1,7 @@
 /* Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
- * Minimal InputConnection IME bridge + Canvas grid painter over AF_UNIX LocalSocket.
- * Includes connect retry loop and on-screen diagnostic lines. Zero lambdas.
+ * Minimal InputConnection IME bridge + multi-line Canvas terminal renderer.
+ * Decodes \x1e record-separator back to newlines for multi-line GRID frames.
+ * Zero lambdas so bare javac -bootclasspath android.jar compiles cleanly.
  */
 package org.inquisition.term;
 
@@ -30,13 +31,14 @@ public final class InqTermView extends View {
     private final String socketName;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private final StringBuilder scrollBuf = new StringBuilder();
 
     private LocalSocket socket;
     private OutputStream out;
     private volatile String diagLine = "starting...";
     private String[] frameLines = new String[]{"InqTerm booting..."};
     private int lastRows = 24;
-    private int lastCols = 80;
+    private int lastCols = 40;
     private float cellW = 18f;
     private float cellH = 34f;
 
@@ -62,6 +64,27 @@ public final class InqTermView extends View {
                 invalidate();
             }
         });
+    }
+
+    private void appendChunk(String chunk) {
+        // Record separator 0x1e represents newline inside a single GRID line
+        String decoded = chunk.replace('\u001e', '\n');
+        scrollBuf.append(decoded);
+        int maxChars = 6000;
+        if (scrollBuf.length() > maxChars) {
+            scrollBuf.delete(0, scrollBuf.length() - maxChars);
+        }
+        String all = scrollBuf.toString();
+        String[] split = all.split("\n", -1);
+        int visible = Math.max(1, lastRows - 2);
+        if (split.length > visible) {
+            String[] tail = new String[visible];
+            System.arraycopy(split, split.length - visible, tail, 0, visible);
+            frameLines = tail;
+        } else {
+            frameLines = split;
+        }
+        invalidate();
     }
 
     public void connectWithRetry(final int maxAttempts, final long delayMs) {
@@ -114,6 +137,14 @@ public final class InqTermView extends View {
                     return;
                 }
 
+                post(new Runnable() {
+                    @Override
+                    public void run() {
+                        scrollBuf.setLength(0);
+                        appendChunk("InqTerm /system/bin/sh ready\n");
+                    }
+                });
+
                 sendResize(lastRows, lastCols);
                 try {
                     BufferedReader reader = new BufferedReader(
@@ -126,8 +157,7 @@ public final class InqTermView extends View {
                             post(new Runnable() {
                                 @Override
                                 public void run() {
-                                    frameLines = payload.split("\\r", -1);
-                                    invalidate();
+                                    appendChunk(payload);
                                 }
                             });
                         }
@@ -136,11 +166,7 @@ public final class InqTermView extends View {
                     post(new Runnable() {
                         @Override
                         public void run() {
-                            frameLines = new String[]{
-                                diagLine,
-                                "ERR: stream closed: " + e.getMessage()
-                            };
-                            invalidate();
+                            appendChunk("\n[stream closed: " + e.getMessage() + "]\n");
                         }
                     });
                 }
@@ -267,7 +293,7 @@ public final class InqTermView extends View {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     int code = event.getKeyCode();
                     if (code == KeyEvent.KEYCODE_ENTER) {
-                        sendKeys(new byte[]{0x0d});
+                        sendKeys(new byte[]{0x0a});
                         return true;
                     }
                     if (code == KeyEvent.KEYCODE_DEL) {
