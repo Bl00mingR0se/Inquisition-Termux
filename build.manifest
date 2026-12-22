@@ -3,6 +3,6 @@ journal = inq_termux.inq_state
 budget_secs = 120
 
 [stage.check_engine]
-cmd = ls -1 engine/*.inq > modules.txt
-out_src = modules.txt
-out_dst = modules.out
+cmd = cp engine/p_roar_ipc.inq p_roar_ipc.checked
+out_src = p_roar_ipc.checked
+out_dst = p_roar_ipc.ok
