@@ -1,0 +1,30 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+set -eu
+HOME_DIR="${HOME:-/data/data/org.inquisition.term/files/home}"
+ST="$HOME_DIR/storage"
+ROOT="/storage/emulated/0"
+
+if [ -d "$ST" ]; then
+  echo "termux-setup-storage: $ST already exists (updating missing links)."
+fi
+mkdir -p "$ST"
+
+link_dir() {
+  name="$1"
+  target="$2"
+  if [ ! -e "$ST/$name" ] && [ -e "$target" ]; then
+    ln -s "$target" "$ST/$name" 2>/dev/null || echo "skip: $name ($target)"
+  fi
+}
+
+link_dir shared "$ROOT"
+link_dir downloads "$ROOT/Download"
+link_dir dcim "$ROOT/DCIM"
+link_dir pictures "$ROOT/Pictures"
+link_dir music "$ROOT/Music"
+link_dir movies "$ROOT/Movies"
+link_dir documents "$ROOT/Documents"
+
+echo "Storage links ready under $ST:"
+ls -l "$ST"
