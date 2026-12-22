@@ -1,0 +1,4 @@
+#!/system/bin/sh
+# GPL-3.0 - Forwards xdg-open to termux-open
+DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$DIR/termux-open" "$@"
