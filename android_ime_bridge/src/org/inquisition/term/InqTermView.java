@@ -1,9 +1,6 @@
 /* Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
  * Minimal InputConnection IME bridge + Canvas grid painter over AF_UNIX LocalSocket.
- * Wire protocol:
- *   Java -> .inq: KEYS <len> <utf8_bytes>\n
- *   Java -> .inq: RESIZE <rows> <cols>\n
- *   .inq -> Java: GRID <rows> <cols> <text_payload>\n
+ * Zero lambdas so raw javac -bootclasspath android.jar compiles cleanly without LambdaMetafactory.
  */
 package org.inquisition.term;
 
@@ -59,31 +56,40 @@ public final class InqTermView extends View {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        new Thread(() -> {
-            try {
-                socket = new LocalSocket();
-                socket.connect(new LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT));
-                out = socket.getOutputStream();
-                sendResize(lastRows, lastCols);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    socket = new LocalSocket();
+                    socket.connect(new LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT));
+                    out = socket.getOutputStream();
+                    sendResize(lastRows, lastCols);
 
-                BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
-                );
-                String line;
-                while (running.get() && (line = reader.readLine()) != null) {
-                    if (line.startsWith("GRID ")) {
-                        final String payload = line.substring(5);
-                        post(() -> {
-                            frameLines = payload.split("\r", -1);
-                            invalidate();
-                        });
+                    BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
+                    );
+                    String line;
+                    while (running.get() && (line = reader.readLine()) != null) {
+                        if (line.startsWith("GRID ")) {
+                            final String payload = line.substring(5);
+                            post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    frameLines = payload.split("\\r", -1);
+                                    invalidate();
+                                }
+                            });
+                        }
                     }
+                } catch (IOException ignored) {
+                    post(new Runnable() {
+                        @Override
+                        public void run() {
+                            frameLines = new String[]{"InqTerm bridge disconnected (start p_roar_ipc)."};
+                            invalidate();
+                        }
+                    });
                 }
-            } catch (IOException ignored) {
-                post(() -> {
-                    frameLines = new String[]{"InqTerm bridge disconnected (start p_roar_ipc)."};
-                    invalidate();
-                });
             }
         }, "inq-ime-bridge").start();
     }
@@ -98,20 +104,23 @@ public final class InqTermView extends View {
         }
     }
 
-    private void sendKeys(byte[] utf8) {
+    private void sendKeys(final byte[] utf8) {
         if (out == null || utf8 == null || utf8.length == 0) {
             return;
         }
         final byte[] header = ("KEYS " + utf8.length + " ").getBytes(StandardCharsets.UTF_8);
-        new Thread(() -> {
-            try {
-                synchronized (this) {
-                    out.write(header);
-                    out.write(utf8);
-                    out.write('\n');
-                    out.flush();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    synchronized (InqTermView.this) {
+                        out.write(header);
+                        out.write(utf8);
+                        out.write('\n');
+                        out.flush();
+                    }
+                } catch (IOException ignored) {
                 }
-            } catch (IOException ignored) {
             }
         }, "inq-ime-tx").start();
     }
@@ -121,13 +130,16 @@ public final class InqTermView extends View {
             return;
         }
         final byte[] msg = ("RESIZE " + rows + " " + cols + "\n").getBytes(StandardCharsets.UTF_8);
-        new Thread(() -> {
-            try {
-                synchronized (this) {
-                    out.write(msg);
-                    out.flush();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    synchronized (InqTermView.this) {
+                        out.write(msg);
+                        out.flush();
+                    }
+                } catch (IOException ignored) {
                 }
-            } catch (IOException ignored) {
             }
         }, "inq-ime-sz").start();
     }
