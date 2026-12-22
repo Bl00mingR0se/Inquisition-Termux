@@ -1,0 +1,21 @@
+#!/system/bin/sh
+# GPL-3.0 - Ported from termux/termux-tools for Inquisition-Termux
+PREFIX_DIR="${PREFIX:-/data/data/org.inquisition.term/files/usr}"
+HOME_DIR="${HOME:-/data/data/org.inquisition.term/files/home}"
+TMP_DIR="${TMPDIR:-$PREFIX_DIR/tmp}"
+echo "Inquisition-Termux (InqTerm) info"
+echo "Tools license: GPL-3.0 (termux-tools port)"
+echo "Language license: Apache-2.0 (Bl00mingR0se/Inquisition-language)"
+echo "Arch: $(uname -m)"
+echo "Kernel: $(uname -s) $(uname -r)"
+echo "Android: $(getprop ro.build.version.release 2>/dev/null || echo unknown) (SDK $(getprop ro.build.version.sdk 2>/dev/null || echo ?))"
+echo "Device: $(getprop ro.product.manufacturer 2>/dev/null || echo ?) $(getprop ro.product.model 2>/dev/null || echo ?)"
+echo "PREFIX=$PREFIX_DIR"
+echo "HOME=$HOME_DIR"
+echo "TMPDIR=$TMP_DIR"
+echo "TERM=${TERM:-xterm-256color}"
+if [ -n "${INQBOX:-}" ] && [ -x "$INQBOX" ]; then
+  echo "inqbox: $INQBOX (64 KiB static mmap arena)"
+else
+  echo "inqbox: not sourced yet (run: . tools/inqbox_aliases.sh)"
+fi
