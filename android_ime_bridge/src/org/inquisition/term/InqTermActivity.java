@@ -1,7 +1,6 @@
 /* Apache License 2.0 - Copyright (c) 2026 Bl00mingR0se
- * Thin Android OS UI shim: sets up Termux-style $PREFIX / $HOME / $TMPDIR / $PATH,
- * launches libinqterm.so from nativeLibraryDir, and reports diagnostics on screen.
- * Zero lambdas so bare javac -bootclasspath android.jar compiles cleanly.
+ * Thin Android OS UI shim: sets up $PREFIX/$HOME, launches libinqterm.so,
+ * and shows stdout breadcrumbs + exit code on screen. Zero lambdas.
  */
 package org.inquisition.term;
 
@@ -10,6 +9,8 @@ import android.os.Bundle;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 public final class InqTermActivity extends Activity {
@@ -26,6 +27,26 @@ public final class InqTermActivity extends Activity {
         String startStatus = startEngineBinary();
         termView.setDiag(startStatus);
         termView.connectWithRetry(10, 200);
+    }
+
+    private String readAvailable(InputStream in) {
+        try {
+            byte[] buf = new byte[512];
+            int total = 0;
+            while (in.available() > 0 && total < buf.length) {
+                int n = in.read(buf, total, buf.length - total);
+                if (n <= 0) {
+                    break;
+                }
+                total += n;
+            }
+            if (total == 0) {
+                return "(no stdout)";
+            }
+            return new String(buf, 0, total, StandardCharsets.UTF_8).replace('\n', ' ').trim();
+        } catch (IOException e) {
+            return "(read err: " + e.getMessage() + ")";
+        }
     }
 
     private String startEngineBinary() {
@@ -57,14 +78,15 @@ public final class InqTermActivity extends Activity {
             pb.redirectErrorStream(true);
             engineProcess = pb.start();
             try {
-                Thread.sleep(80);
+                Thread.sleep(100);
             } catch (InterruptedException ignored) {
             }
+            String out = readAvailable(engineProcess.getInputStream());
             try {
                 int rc = engineProcess.exitValue();
-                return "ERR: libinqterm.so exited rc=" + rc + " (" + execFlag + ")";
+                return "ERR: rc=" + rc + " " + execFlag + " out=" + out;
             } catch (IllegalThreadStateException stillRunning) {
-                return "OK: libinqterm.so running (" + execFlag + ") PREFIX=" + prefixDir.getAbsolutePath();
+                return "OK: running " + execFlag + " out=" + out;
             }
         } catch (IOException e) {
             engineProcess = null;
